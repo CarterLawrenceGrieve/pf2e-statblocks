@@ -39,6 +39,8 @@ button.primary:hover { background: #5e1711; color: #fff; }
 .results li:hover, .results li.hl { background: #efe9df; }
 .results .nm, .chosen .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .results .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.kind-tag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--ui-accent); margin-right: 4px; }
+.kind-seg { margin-bottom: 8px; }
 .lvl-badge { font-size: 11px; font-weight: 600; min-width: 26px; text-align: center; padding: 1px 5px; border-radius: 4px; background: #e9e1d3; color: var(--ui-ink); }
 .chosen { list-style: none; margin: 0; padding: 0; }
 .chosen li { background: #fff; border: 1px solid var(--ui-line); margin-bottom: 4px; padding: 4px 4px 4px 8px; }
@@ -116,15 +118,16 @@ main.preview { padding: 28px; overflow: auto; }
 <body>
 <div class="app">
   <aside class="panel">
-    <h1>PF2e Stat Blocks<small>Search Archives of Nethys, pick creatures, print.</small></h1>
+    <h1>PF2e Stat Blocks<small>Search Archives of Nethys, pick creatures and hazards, print.</small></h1>
 
     <section>
-      <h3>Add creatures</h3>
-      <input id="q" type="search" placeholder="Search by name, e.g. goblin warrior" autocomplete="off">
+      <h3>Add creatures &amp; hazards</h3>
+      <div class="seg kind-seg" data-opt="kind" role="group" aria-label="Search in"><button data-v="creature">Creatures</button><button data-v="hazard">Hazards</button><button data-v="both">Both</button></div>
+      <input id="q" type="search" placeholder="Search by name, e.g. goblin or hidden pit" autocomplete="off">
       <ul id="results" class="results"></ul>
       <details style="margin-top:8px">
         <summary class="hint" style="cursor:pointer">Add a list at once</summary>
-        <textarea id="bulk" placeholder="One name or AoN link per line&#10;Goblin Warrior&#10;https://2e.aonprd.com/Monsters.aspx?ID=4643"></textarea>
+        <textarea id="bulk" placeholder="One name or AoN link per line&#10;Goblin Warrior&#10;https://2e.aonprd.com/Monsters.aspx?ID=4643&#10;https://2e.aonprd.com/Hazards.aspx?ID=1"></textarea>
         <div class="row-btns" style="margin-top:6px"><button id="bulkAdd">Add all</button></div>
       </details>
       <div id="msg" class="msg"></div>
@@ -158,7 +161,7 @@ main.preview { padding: 28px; overflow: auto; }
   </aside>
 
   <main class="preview">
-    <div id="empty" class="empty"><b>No creatures yet</b>Search on the left and click a result to add its stat block.</div>
+    <div id="empty" class="empty"><b>Nothing selected yet</b>Search on the left and click a result to add its stat block.</div>
     <div id="sheet" class="sheet" hidden></div>
   </main>
 </div>
@@ -168,9 +171,9 @@ main.preview { padding: 28px; overflow: auto; }
 const LS = 'pf2e-statblocks:v1';
 const PAPER = { letter: [8.5, 11], a4: [8.27, 11.69] };
 const MARGIN = 0.4;
-let state = { ids: [], cols: 2, paper: 'letter', orient: 'portrait', fs: 8.5, desc: false, lore: false, source: true, ink: false };
+let state = { ids: [], kind: 'both', cols: 2, paper: 'letter', orient: 'portrait', fs: 8.5, desc: false, lore: false, source: true, ink: false };
 try { Object.assign(state, JSON.parse(localStorage.getItem(LS) || '{}')); } catch {}
-const cache = new Map();      // id -> creature json | {error}
+const cache = new Map();      // id -> creature/hazard json | {error}
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(state)); } catch {} };
 const $ = s => document.querySelector(s);
 
@@ -284,10 +287,16 @@ const RARITY = ['uncommon', 'rare', 'unique'];
 const SIZES = ['tiny', 'small', 'medium', 'large', 'huge', 'gargantuan'];
 const ALIGN = ['lg', 'ng', 'cg', 'ln', 'n', 'cn', 'le', 'ne', 'ce'];
 
-function parseCreature(c) {
+const kindOf = id => id.startsWith('hazard-') ? 'hazard' : 'creature';
+const KIND_LABEL = { creature: 'Creature', hazard: 'Hazard' };
+
+// Works for creatures ("Creature 3") and hazards ("Hazard 3"): both use the same AoN stat block layout.
+function parseEntry(c) {
   const md = (c.markdown || '').replace(/\r/g, '');
-  const start = md.search(/<title level="2" right="Creature/);
-  if (start < 0) return { name: c.name, level: `Creature ${c.level ?? ''}`, traits: [], body: '<p><i>Stat block not found in AoN data.</i></p>' };
+  const label = KIND_LABEL[c.category] || KIND_LABEL[kindOf(c.id || '')];
+  let start = md.search(new RegExp(`<title level="2" right="${label}`));
+  if (start < 0) start = md.search(/<title level="2" right="[^"]*-?\d+"/);    // any "<Kind> <level>" heading
+  if (start < 0) return { name: c.name, level: `${label} ${c.level ?? ''}`, traits: [], body: '<p><i>Stat block not found in AoN data.</i></p>' };
   const pre = md.slice(0, start);
   let rest = md.slice(start);
   const titleM = rest.match(/^<title level="2" right="([^"]*)"[^>]*>(.*?)<\/title>/);
@@ -357,14 +366,19 @@ async function load(id) {
   if (cache.has(id) && !cache.get(id).error) return;
   cache.set(id, { loading: true });
   renderList();
-  try { const c = await api(`/api/creature?id=${encodeURIComponent(id)}`); c.parsed = parseCreature(c); cache.set(id, c); }
+  try { const c = await api(`/api/item?id=${encodeURIComponent(id)}`); c.parsed = parseEntry(c); cache.set(id, c); }
   catch (e) { cache.set(id, { error: e.message }); }
   renderAll();
 }
 function add(id) {
   state.ids.push(id); save(); load(id); renderAll();
 }
-const idFromUrl = s => { const m = s.match(/[?&]ID=(\d+)/i); return m && /aonprd|aspx/i.test(s) ? `creature-${m[1]}` : null; };
+const idFromUrl = s => {
+  const m = s.match(/[?&]ID=(\d+)/i);
+  if (!m || !/aonprd|aspx/i.test(s)) return null;
+  return `${/Hazards\.aspx/i.test(s) ? 'hazard' : 'creature'}-${m[1]}`;
+};
+const searchPath = q => `/api/search?q=${encodeURIComponent(q)}&kind=${state.kind}`;
 
 /* ================= rendering ================= */
 function applyLayout() {
@@ -413,7 +427,7 @@ $('#q').addEventListener('input', () => {
   timer = setTimeout(async () => {
     const id = idFromUrl(q);
     if (id) { results = [{ id, name: `Add ${id} from link`, level: '' }]; return showResults(); }
-    try { results = await api(`/api/search?q=${encodeURIComponent(q)}`); $('#msg').textContent = ''; }
+    try { results = await api(searchPath(q)); $('#msg').textContent = ''; }
     catch (e) { results = []; $('#msg').textContent = e.message; }
     if (q !== $('#q').value.trim()) return;           // a newer query is in flight
     if (results.length || !$('#msg').textContent) showResults(); else $('#results').innerHTML = '';
@@ -422,7 +436,7 @@ $('#q').addEventListener('input', () => {
 function showResults() {
   hl = results.length ? 0 : -1;
   $('#results').innerHTML = results.length ? results.map((r, i) => `<li data-i="${i}" class="${i === hl ? 'hl' : ''}"><span class="lvl-badge">${r.level ?? ''}</span>
-    <span class="nm">${esc(r.name)}</span><span class="meta">${esc((r.source || [])[0] || '')}</span></li>`).join('')
+    <span class="nm">${esc(r.name)}</span><span class="meta">${r.category === 'hazard' && state.kind === 'both' ? '<span class="kind-tag">Hazard</span>' : ''}${esc((r.source || [])[0] || '')}</span></li>`).join('')
     : `<li class="hint">No matches</li>`;
 }
 function pick(i) {
@@ -448,7 +462,7 @@ $('#bulkAdd').addEventListener('click', async () => {
     const id = idFromUrl(line);
     if (id) { add(id); continue; }
     try {
-      const hits = await api(`/api/search?q=${encodeURIComponent(line)}`);
+      const hits = await api(searchPath(line));
       const exact = hits.find(h => h.name.toLowerCase() === line.toLowerCase());
       if (exact || hits[0]) add((exact || hits[0]).id); else missing.push(line);
     } catch { missing.push(line); }
@@ -474,14 +488,15 @@ $('#clear').addEventListener('click', () => { state.ids = []; save(); renderAll(
 document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const v = b.dataset.v; state[seg.dataset.opt] = isNaN(+v) ? v : +v; save(); renderAll();
+  if (seg.dataset.opt === 'kind') $('#q').dispatchEvent(new Event('input'));   // re-run the search
 }));
 document.querySelectorAll('input[type=checkbox][data-opt]').forEach(c => c.addEventListener('change', () => { state[c.dataset.opt] = c.checked; save(); renderAll(); }));
 $('#fs').addEventListener('input', e => { state.fs = +e.target.value; save(); renderAll(); });
 $('#print').addEventListener('click', () => window.print());
 
-// ?ids=creature-1,creature-2 preloads a set (used for testing / sharing a link)
+// ?ids=creature-1,hazard-2 preloads a set (used for testing / sharing a link)
 const qp = new URLSearchParams(location.search).get('ids');
-if (qp) state.ids = qp.split(',').filter(s => /^creature-\d+$/.test(s));
+if (qp) state.ids = qp.split(',').filter(s => /^(creature|hazard)-\d+$/.test(s));
 for (const k of ['cols', 'fs']) { const v = new URLSearchParams(location.search).get(k); if (v) state[k] = +v; }
 renderAll();
 state.ids.forEach(load);

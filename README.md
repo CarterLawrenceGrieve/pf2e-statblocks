@@ -1,6 +1,6 @@
 # PF2e Stat Blocks
 
-Search [Archives of Nethys](https://2e.aonprd.com/Creatures.aspx) for Pathfinder 2e creatures and print their stat blocks, several to a page.
+Search [Archives of Nethys](https://2e.aonprd.com/Creatures.aspx) for Pathfinder 2e creatures and hazards and print their stat blocks, several to a page.
 
 ## Run
 
@@ -16,8 +16,8 @@ The local server is required: AoN's search backend rejects requests from other w
 
 ## Use
 
-- Search by name and click a result, or paste a list of names / AoN links under "Add a list at once".
-- Reorder or remove creatures, or sort by level.
+- Choose whether to search Creatures, Hazards or Both, then search by name and click a result, or paste a list of names / AoN links under "Add a list at once".
+- Reorder or remove entries, or sort by level.
 - Choose 1–3 columns, Letter or A4, portrait or landscape, and text size.
 - Optional: description and Recall Knowledge DCs, lore sidebars, source line, ink saver, and letting long blocks split across columns.
 - Click **Print**. Turn off the browser's "Headers and footers" for a clean page.

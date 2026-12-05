@@ -1,9 +1,10 @@
 // Cloudflare Worker version of statblocks.py: serves index.html and the
-// /api/search and /api/creature routes, proxying Archives of Nethys.
+// /api/search and /api/item routes, proxying Archives of Nethys.
 import INDEX_HTML from "./index.html";
 
 const ES_URL = "https://elasticsearch.aonprd.com/aon/_search";
-const SEARCH_FIELDS = ["name", "level", "trait", "id", "url", "source", "rarity", "size"];
+const SEARCH_FIELDS = ["name", "level", "trait", "id", "url", "source", "rarity", "size", "category", "complexity"];
+const KINDS = { creature: ["creature"], hazard: ["hazard"], both: ["creature", "hazard"] };
 
 async function es(query) {
   const r = await fetch(ES_URL, {
@@ -15,12 +16,12 @@ async function es(query) {
   return r.json();
 }
 
-const creatureFilter = () => ({
-  filter: [{ term: { category: "creature" } }],
+const categoryFilter = (categories) => ({
+  filter: [{ terms: { category: categories } }],
   must_not: [{ term: { exclude_from_search: true } }],
 });
 
-async function search(q, size = 25) {
+async function search(q, kind = "both", size = 25) {
   q = q.trim();
   if (!q) return [];
   const body = {
@@ -28,7 +29,7 @@ async function search(q, size = 25) {
     _source: SEARCH_FIELDS,
     query: {
       bool: {
-        ...creatureFilter(),
+        ...categoryFilter(KINDS[kind] || KINDS.both),
         should: [
           { term: { "name.keyword": { value: q, boost: 20 } } },
           { match_phrase_prefix: { name: { query: q, boost: 5 } } },
@@ -44,11 +45,11 @@ async function search(q, size = 25) {
   return out.sort((a, b) => ((a.name || "").toLowerCase() === lq ? 0 : 1) - ((b.name || "").toLowerCase() === lq ? 0 : 1));
 }
 
-async function creature(id) {
+async function item(id) {
   const body = {
     size: 1,
-    _source: ["name", "level", "url", "id", "summary", "markdown"],
-    query: { bool: { ...creatureFilter(), must: [{ ids: { values: [id] } }] } },
+    _source: ["name", "level", "url", "id", "category", "summary", "markdown"],
+    query: { bool: { ...categoryFilter([id.split("-")[0]]), must: [{ ids: { values: [id] } }] } },
   };
   const hits = (await es(body)).hits.hits;
   return hits.length ? hits[0]._source : null;
@@ -70,12 +71,12 @@ export default {
         return new Response(INDEX_HTML, { headers: headers("text/html; charset=utf-8") });
       }
       if (url.pathname === "/api/search") {
-        return json(await search(url.searchParams.get("q") || ""));
+        return json(await search(url.searchParams.get("q") || "", url.searchParams.get("kind") || "both"));
       }
-      if (url.pathname === "/api/creature") {
+      if (url.pathname === "/api/item" || url.pathname === "/api/creature") {
         const id = url.searchParams.get("id") || "";
-        if (!/^creature-\d+$/.test(id)) return json({ error: "bad id" }, 400);
-        const c = await creature(id);
+        if (!/^(creature|hazard)-\d+$/.test(id)) return json({ error: "bad id" }, 400);
+        const c = await item(id);
         return c ? json(c) : json({ error: "not found" }, 404);
       }
       return new Response("not found", { status: 404, headers: headers("text/plain; charset=utf-8") });

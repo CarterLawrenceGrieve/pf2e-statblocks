@@ -1,7 +1,7 @@
 """PF2e stat block printer.
 
 Runs a small local web app that searches Archives of Nethys (2e.aonprd.com)
-creatures and lays out their stat blocks for printing, several per page.
+creatures and hazards and lays out their stat blocks for printing, several per page.
 
 AoN's search backend refuses browser requests from other sites, so this
 script proxies it from localhost. Standard library only.
@@ -23,7 +23,9 @@ from pathlib import Path
 
 ES_URL = "https://elasticsearch.aonprd.com/aon/_search"
 HERE = Path(__file__).resolve().parent
-SEARCH_FIELDS = ["name", "level", "trait", "id", "url", "source", "rarity", "size"]
+SEARCH_FIELDS = ["name", "level", "trait", "id", "url", "source", "rarity", "size", "category", "complexity"]
+KINDS = {"creature": ["creature"], "hazard": ["hazard"], "both": ["creature", "hazard"]}
+ID_RE = re.compile(r"(creature|hazard)-\d+")
 
 
 def es(query: dict) -> dict:
@@ -37,14 +39,14 @@ def es(query: dict) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
-def creature_filter():
+def category_filter(categories):
     return {
-        "filter": [{"term": {"category": "creature"}}],
+        "filter": [{"terms": {"category": categories}}],
         "must_not": [{"term": {"exclude_from_search": True}}],
     }
 
 
-def search(q: str, size: int = 25):
+def search(q: str, kind: str = "both", size: int = 25):
     q = q.strip()
     if not q:
         return []
@@ -53,7 +55,7 @@ def search(q: str, size: int = 25):
         "_source": SEARCH_FIELDS,
         "query": {
             "bool": {
-                **creature_filter(),
+                **category_filter(KINDS.get(kind, KINDS["both"])),
                 "should": [
                     {"term": {"name.keyword": {"value": q, "boost": 20}}},
                     {"match_phrase_prefix": {"name": {"query": q, "boost": 5}}},
@@ -70,11 +72,11 @@ def search(q: str, size: int = 25):
     return out
 
 
-def creature(cid: str):
+def item(cid: str):
     body = {
         "size": 1,
-        "_source": ["name", "level", "url", "id", "summary", "markdown"],
-        "query": {"bool": {**creature_filter(), "must": [{"ids": {"values": [cid]}}]}},
+        "_source": ["name", "level", "url", "id", "category", "summary", "markdown"],
+        "query": {"bool": {**category_filter([cid.split("-")[0]]), "must": [{"ids": {"values": [cid]}}]}},
     }
     hits = es(body)["hits"]["hits"]
     return hits[0]["_source"] if hits else None
@@ -104,12 +106,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ("/", "/index.html"):
                 self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif u.path == "/api/search":
-                self.json(search(qs.get("q", [""])[0]))
-            elif u.path == "/api/creature":
+                self.json(search(qs.get("q", [""])[0], qs.get("kind", ["both"])[0]))
+            elif u.path in ("/api/item", "/api/creature"):
                 cid = qs.get("id", [""])[0]
-                if not re.fullmatch(r"creature-\d+", cid):
+                if not ID_RE.fullmatch(cid):
                     return self.json({"error": "bad id"}, 400)
-                c = creature(cid)
+                c = item(cid)
                 self.json(c if c else {"error": "not found"}, 200 if c else 404)
             else:
                 self.send(404, b"not found", "text/plain; charset=utf-8")
