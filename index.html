@@ -290,19 +290,21 @@ const ALIGN = ['lg', 'ng', 'cg', 'ln', 'n', 'cn', 'le', 'ne', 'ce'];
 const kindOf = id => id.startsWith('hazard-') ? 'hazard' : 'creature';
 const KIND_LABEL = { creature: 'Creature', hazard: 'Hazard' };
 
-// Works for creatures ("Creature 3") and hazards ("Hazard 3"): both use the same AoN stat block layout.
+// Creatures: the stat block starts at <title level="2" right="Creature 3">.
+// Hazards: the whole page is the stat block, under <title level="1" right="Hazard 3">.
 function parseEntry(c) {
   const md = (c.markdown || '').replace(/\r/g, '');
-  const label = KIND_LABEL[c.category] || KIND_LABEL[kindOf(c.id || '')];
-  let start = md.search(new RegExp(`<title level="2" right="${label}`));
-  if (start < 0) start = md.search(/<title level="2" right="[^"]*-?\d+"/);    // any "<Kind> <level>" heading
-  if (start < 0) return { name: c.name, level: `${label} ${c.level ?? ''}`, traits: [], body: '<p><i>Stat block not found in AoN data.</i></p>' };
+  const kind = c.category === 'hazard' || kindOf(c.id || '') === 'hazard' ? 'hazard' : 'creature';
+  const label = KIND_LABEL[kind];
+  let start = md.search(new RegExp(`<title level="[12]" right="${label}`));
+  if (start < 0) start = md.search(/<title level="[12]" right="[^"]*-?\d+"/);    // any "<Kind> <level>" heading
+  if (start < 0) return fallbackEntry(c, md, label);
   const pre = md.slice(0, start);
   let rest = md.slice(start);
-  const titleM = rest.match(/^<title level="2" right="([^"]*)"[^>]*>(.*?)<\/title>/);
+  const titleM = rest.match(/^<title level="[12]" right="([^"]*)"[^>]*>(.*?)<\/title>/);
   rest = rest.slice(titleM[0].length);
-  // stat block ends at first aside / sub-document / next level-2 title
-  const endIdx = rest.search(/<aside>|<document\b|<title level="2"/);
+  // stat block ends at first aside / sub-document / next level-1 or level-2 title
+  const endIdx = rest.search(/<aside>|<document\b|<title level="[12]"/);
   let block = endIdx < 0 ? rest : rest.slice(0, endIdx);
   const after = endIdx < 0 ? '' : rest.slice(endIdx);
 
@@ -325,8 +327,33 @@ function parseEntry(c) {
 
   return {
     name: plain(inline(titleM[2])), level: titleM[1], traits, source,
-    summary: c.summary || '', rk, lore: lore.join(''), body: renderBody(block),
+    // a hazard's description is already the first paragraph of its block (and AoN's summary is truncated)
+    summary: kind === 'hazard' ? '' : c.summary || '', rk, lore: lore.join(''),
+    body: kind === 'hazard' ? joinHazardDefenses(renderBody(block)) : renderBody(block),
   };
+}
+
+// Book style: "Trapdoor Hardness 3, Trapdoor HP 12 (BT 6); Immunities ..." on one line, not three.
+function joinHazardDefenses(html) {
+  const NOT_END = '(?:(?!</p>)[\\s\\S])*';
+  return html
+    .replace(new RegExp(`(<b>[^<]*Hardness</b>${NOT_END})</p><p>(?=<b>[^<]*\\bHP</b>)`, 'g'), '$1, ')
+    .replace(new RegExp(`(<b>[^<]*\\bHP</b>${NOT_END})</p><p>(?=<b>(?:Immunities|Weaknesses|Resistances)</b>)`, 'g'), '$1; ')
+    .replace(new RegExp(`(<b>(?:Immunities|Weaknesses)</b>${NOT_END})</p><p>(?=<b>(?:Weaknesses|Resistances)</b>)`, 'g'), '$1; ');
+}
+
+// Unrecognized layout: print AoN's text as-is rather than an empty card.
+function fallbackEntry(c, md, label) {
+  const traits = [];
+  md = md.replace(/<traits>([\s\S]*?)<\/traits>/, (_, inner) => {
+    for (const m of inner.matchAll(/<trait label="([^"]*)"/g)) traits.push(m[1]);
+    return '';
+  }).replace(/<title level="1"[^>]*>.*?<\/title>/, '');
+  let source = '';
+  md = md.replace(/^\*\*Source\*\*(.*)$/m, (_, s) => { source = plain(inline(s)); return ''; });
+  const body = renderBody(md.replace(/<\/?(?:aside|document)\b[^>]*>/g, ''));
+  return { name: c.name, level: `${label} ${c.level ?? ''}`, traits, source, summary: '', rk: '', lore: '',
+    body: body || '<p><i>Stat block not found in AoN data.</i></p>' };
 }
 
 function traitClass(t) {
