@@ -85,7 +85,9 @@ main.preview { padding: 28px; overflow: auto; }
 .card hr { border: 0; border-top: 1px solid var(--rule); margin: .3em 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .card b { font-weight: 700; }
 .card h4 { margin: .4em 0 .1em; font-size: 1.1em; text-transform: uppercase; }
-.card .raw ul, .card .raw ol { margin: .1em 0 .1em 1.2em; padding-left: 1em; }
+/* lists sit inside the ability's hanging indent: bullet at 1em, like the wrapped lines above */
+.card .raw ul, .card .raw ol { margin: .05em 0 .05em 1em; padding-left: 1em; }
+.card .raw li::marker { font-size: .8em; }
 .card .raw table { border-collapse: collapse; margin: .2em 0; font-size: .95em; }
 .card .raw td, .card .raw th { border: 1px solid #c9bfae; padding: 1px 4px; text-align: left; }
 .card .desc { font-style: italic; color: var(--muted); padding: 0; text-indent: 0; margin: 2px 0; }
@@ -145,6 +147,7 @@ main.preview { padding: 28px; overflow: auto; }
         <span>Columns</span><div class="seg" data-opt="cols"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button></div>
         <span>Paper</span><div class="seg" data-opt="paper"><button data-v="letter">Letter</button><button data-v="a4">A4</button></div>
         <span>Orientation</span><div class="seg" data-opt="orient"><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button></div>
+        <span>Stat order</span><div class="seg" data-opt="order"><button data-v="template" title="Order set by the templates in index.html (see SCHEMA.md)">Template</button><button data-v="aon" title="Exactly as Archives of Nethys lists it">AoN</button></div>
         <span>Text size</span><div style="display:flex;gap:8px;align-items:center"><input id="fs" type="range" min="7" max="11" step="0.5" style="flex:1"><span id="fsv" class="hint"></span></div>
       </div>
       <div class="checks" style="margin-top:10px">
@@ -171,7 +174,7 @@ main.preview { padding: 28px; overflow: auto; }
 const LS = 'pf2e-statblocks:v1';
 const PAPER = { letter: [8.5, 11], a4: [8.27, 11.69] };
 const MARGIN = 0.4;
-let state = { ids: [], kind: 'both', cols: 2, paper: 'letter', orient: 'portrait', fs: 8.5, desc: false, lore: false, source: true, ink: false };
+let state = { ids: [], kind: 'both', order: 'template', cols: 2, paper: 'letter', orient: 'portrait', fs: 8.5, desc: false, lore: false, source: true, ink: false };
 try { Object.assign(state, JSON.parse(localStorage.getItem(LS) || '{}')); } catch {}
 const cache = new Map();      // id -> creature/hazard json | {error}
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(state)); } catch {} };
@@ -204,7 +207,7 @@ function inline(s) {
   const slots = [];
   s = s.replace(/<actions string="([^"]*)"\s*\/?>|<br\s*\/?>|<(\/?)([a-z][a-z0-9-]*)\b[^>]*>/gi, (m, act, close, tag) => {
     let html = '';
-    if (act !== undefined) html = actions(act);
+    if (act !== undefined) html = `<span class="acts" data-act="${esc(act)}"></span>`;   // drawn by glyphs()
     else if (/^<br/i.test(m)) html = '<br>';
     else if (ALLOWED.test(tag)) html = `<${close}${tag.toLowerCase()}>`;
     slots.push(html);
@@ -217,12 +220,15 @@ function inline(s) {
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => slots[+i]).trim();
 }
 const plain = html => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+const glyphs = html => html.replace(/<span class="acts" data-act="([^"]*)"><\/span>/g, (_, a) => actions(a.replace(/&quot;/g, '"').replace(/&amp;/g, '&')));
 
-// Turn the stat-block body (lines of AoN markdown) into HTML paragraphs.
-function renderBody(body) {
+// Turn the stat-block body (lines of AoN markdown) into a list of blocks, in AoN's order:
+//   {type:'p', html} paragraph · {type:'row', parts:[html]} several stats on one line
+//   {type:'raw', html} list/table · {type:'h4', html} sub-heading · {type:'hr'} section break
+function parseBlocks(body) {
   body = body.replace(/(<\/?(?:row|column|ul|ol|table)\b[^>]*>)/g, '\n$1\n');
   const lines = body.split('\n');
-  const out = [];            // {html, key}
+  const out = [];            // blocks; paragraphs also carry a dedupe key
   let para = [], row = null, rowCur = [], raw = null, depth = 0;
 
   const flushPara = () => {
@@ -244,7 +250,7 @@ function renderBody(body) {
     const key = m && !/^(melee|ranged)$/i.test(m[1]) ? txt.toLowerCase().replace(/[^a-z0-9 ]/g, '').slice(0, 70) : null;
     const prev = out[out.length - 1];
     if (key && prev && prev.key === key) out.pop();
-    out.push({ html: `<p>${html}</p>`, key });
+    out.push({ type: 'p', html, key });
   };
   const flushRow = () => {
     if (rowCur.length) row.push(rowCur), rowCur = [];
@@ -255,7 +261,7 @@ function renderBody(body) {
     if (raw !== null) {                       // inside <ul>/<ol>/<table>
       raw.push(line);
       if (/^<(ul|ol|table)\b/i.test(t)) depth++;
-      if (/^<\/(ul|ol|table)>/i.test(t) && --depth === 0) { out.push({ html: `<div class="raw">${inline(raw.join(' '))}</div>` }); raw = null; }
+      if (/^<\/(ul|ol|table)>/i.test(t) && --depth === 0) { out.push({ type: 'raw', html: inline(raw.join(' ')) }); raw = null; }
       continue;
     }
     if (/^<(ul|ol|table)\b/i.test(t)) { flushPara(); raw = [line]; depth = 1; continue; }
@@ -263,24 +269,182 @@ function renderBody(body) {
     if (/^<\/row>/i.test(t)) {
       flushRow();
       const parts = row.map(p => inline(p.join(' '))).filter(Boolean);
-      if (parts.length) {
-        // "AC 16, Fort +5, Ref +7, Will +3; +1 status to all saves" — semicolon before unlabeled notes
-        const html = parts.map((p, i) => (i === 0 ? '' : /^<b>/.test(p) ? ', ' : '; ') + p).join('');
-        out.push({ html: `<p class="row">${html}</p>` });
-      }
+      if (parts.length) out.push({ type: 'row', parts });
       row = null; continue;
     }
     if (row !== null) { if (t) rowCur.push(t); else flushRow(); continue; }
     if (/^<\/?column\b/i.test(t)) { flushPara(); continue; }
-    if (/^---+$/.test(t)) { flushPara(); if (out.length && !/^<hr/.test(out[out.length - 1].html)) out.push({ html: '<hr>' }); continue; }
+    if (/^---+$/.test(t)) { flushPara(); if (out.length && out[out.length - 1].type !== 'hr') out.push({ type: 'hr' }); continue; }
     const h3 = t.match(/^<title level="3"[^>]*>(.*?)<\/title>(.*)$/i);
-    if (h3) { flushPara(); out.push({ html: `<h4>${inline(h3[1])}</h4>` }); if (h3[2].trim()) para.push(h3[2]); continue; }
+    if (h3) { flushPara(); out.push({ type: 'h4', html: inline(h3[1]) }); if (h3[2].trim()) para.push(h3[2]); continue; }
     if (!t) { flushPara(); continue; }
     para.push(t);
   }
   flushPara();
-  while (out.length && out[out.length - 1].html === '<hr>') out.pop();
-  return out.map(o => o.html).join('');
+  while (out.length && out[out.length - 1].type === 'hr') out.pop();
+  return out;
+}
+
+// "AC 16, Fort +5, Ref +7, Will +3; +1 status to all saves" — semicolon before unlabeled notes
+const joinRow = parts => parts.map((p, i) => (i === 0 ? '' : /^<b>/.test(p) ? ', ' : '; ') + p).join('');
+function blocksHTML(blocks) {
+  return blocks.map(b => b.type === 'hr' ? '<hr>' : b.type === 'h4' ? `<h4>${b.html}</h4>`
+    : b.type === 'raw' ? `<div class="raw">${b.html}</div>` : b.type === 'row' ? `<p class="row">${joinRow(b.parts)}</p>`
+    : `<p>${b.html}</p>`).join('');
+}
+
+/* ================= blocks -> named fields ================= */
+// Every printed line becomes an entry: { label, html, actions?, extra? }
+//   label   bold lead-in, e.g. "Perception", "Pitfall" (missing for plain text)
+//   html    the text after the label
+//   actions AoN action string when the entry starts with an action icon, e.g. "Reaction"
+//   extra   follow-on lines that belong to it: [{html}] or [{raw}] (Trigger/Effect, degrees of success, lists)
+// Fields hold one entry (stats) or a list of entries (strikes, spells, abilities). See SCHEMA.md.
+const STAT_FIELD = {
+  perception: 'perception', languages: 'languages', skills: 'skills', items: 'items',
+  str: 'str', dex: 'dex', con: 'con', int: 'int', wis: 'wis', cha: 'cha',
+  ac: 'ac', fort: 'fort', ref: 'ref', will: 'will', hp: 'hp', hardness: 'hardness',
+  immunities: 'immunities', weaknesses: 'weaknesses', resistances: 'resistances',
+  speed: 'speed', stealth: 'stealth', disable: 'disable', routine: 'routine', reset: 'reset', complexity: 'complexity',
+};
+const PART_DURABILITY = /\s(hardness|hp)$/i;                 // "Trapdoor Hardness", "Panel HP"
+const isStat = l => !!STAT_FIELD[l.toLowerCase()] || PART_DURABILITY.test(l);
+// labels that continue the entry above them rather than starting a new one
+const CONTINUES = /^(critical success|success|failure|critical failure|trigger|effect|requirements?|frequency|special|stage \d+|saving throw|onset|maximum duration|activate)$/i;
+
+function labeled(html) {
+  const m = html.match(/^<b>([^<]+)<\/b>\s*([\s\S]*)$/);
+  return m ? { label: m[1].trim(), html: m[2].trim() } : null;
+}
+// "<b>AC</b> 10, <b>Fort</b> +1" -> [{label:'AC', html:'10'}, {label:'Fort', html:'+1'}]; null if it isn't a stat line
+function splitStats(html) {
+  const cuts = [];
+  for (const m of html.matchAll(/<b>([^<]+)<\/b>/g)) if (isStat(m[1].trim())) cuts.push(m.index);
+  if (cuts[0] !== 0) return null;
+  cuts.push(html.length);
+  return cuts.slice(0, -1).map((c, i) => labeled(html.slice(c, cuts[i + 1]).replace(/[\s;,]+$/, '')));
+}
+
+function structure(kind, blocks) {
+  const f = {};
+  const list = k => (f[k] ||= []);
+  const addExtra = (e, x) => (e.extra ||= []).push(x);
+  let section = 0, prev = null, seenRoutine = false;
+  const abilityField = () => kind === 'hazard'
+    ? (seenRoutine ? 'routineAbilities' : 'abilities')
+    : ['topAbilities', 'defenseAbilities', 'offenseAbilities'][Math.min(section, 2)];
+
+  const putStat = e => {
+    const key = STAT_FIELD[e.label.toLowerCase()];
+    if (kind === 'hazard' && (key === 'hardness' || key === 'hp' || PART_DURABILITY.test(e.label))) list('durability').push(e);
+    else if (key && !f[key]) f[key] = e;
+    else list('other').push(e);                                // a second "Speed" etc.: keep it, don't overwrite
+    if (key === 'routine') seenRoutine = true;
+    prev = e;
+  };
+  const putAbility = e => {
+    const act = e.html.match(/^<span class="acts" data-act="([^"]*)"><\/span>\s*/);
+    if (act) e.actions = act[1];
+    if (/^(melee|ranged)$/i.test(e.label)) { e.type = e.label.toLowerCase(); list('strikes').push(e); }
+    else if (/\b(spells|rituals)\b/i.test(e.label)) list('spells').push(e);
+    else list(abilityField()).push(e);
+    prev = e;
+  };
+
+  for (const b of blocks) {
+    if (b.type === 'hr') { section++; prev = null; continue; }
+    if (b.type === 'h4') { list('other').push({ heading: b.html }); prev = null; continue; }
+    if (b.type === 'raw') { if (prev) addExtra(prev, { raw: b.html }); else list('other').push({ raw: b.html }); continue; }
+    for (const html of b.type === 'row' ? b.parts : [b.html]) {
+      const stats = splitStats(html);
+      if (stats) { stats.forEach(putStat); continue; }
+      const lab = labeled(html);
+      if (!lab) {                                                // plain text
+        if (kind === 'hazard' && section === 0) {
+          if (f.description) f.description.html += ' ' + html; else f.description = { label: 'Description', html };
+        } else if (b.type === 'row' && prev) prev.html += '; ' + html;   // "Will +3; +1 status to all saves"
+        else if (prev) addExtra(prev, { html });
+        else list('other').push({ html });
+        continue;
+      }
+      if (CONTINUES.test(lab.label) && prev) { addExtra(prev, { html }); continue; }
+      putAbility(lab);
+    }
+  }
+  return f;
+}
+
+/* ================= templates ================= */
+// A template is the order the fields print in. Each line is one of:
+//   'fieldName'                    print that field; a list prints one entry per line
+//   ['ac', 'fort', 'ref']          several fields on one line, joined with ", "
+//   { line: [...], sep: '; ' }     same, with a different separator
+//   '---'                          a rule (skipped when nothing printed since the last one)
+// Fields a template doesn't mention are printed at the end, so nothing is ever dropped.
+const TEMPLATES = {
+  creature: [
+    'perception', 'languages', 'skills',
+    ['str', 'dex', 'con', 'int', 'wis', 'cha'],
+    'items', 'topAbilities',
+    '---',
+    ['ac', 'fort', 'ref', 'will'],
+    { line: ['hp', 'hardness', 'immunities', 'weaknesses', 'resistances'], sep: '; ' },
+    'defenseAbilities',
+    '---',
+    'speed', 'strikes', 'spells', 'offenseAbilities',
+    'other',
+  ],
+  hazard: [
+    'stealth', 'description',
+    '---',
+    'disable',
+    ['ac', 'fort', 'ref', 'will'],
+    { line: ['durability', 'immunities', 'weaknesses', 'resistances'], sep: '; ' },
+    'abilities',
+    'reset',
+    'other',
+  ],
+  complexHazard: [
+    'stealth', 'description',
+    '---',
+    'disable',
+    ['ac', 'fort', 'ref', 'will'],
+    { line: ['durability', 'immunities', 'weaknesses', 'resistances'], sep: '; ' },
+    'abilities',
+    '---',
+    'routine', 'speed', 'strikes', 'routineAbilities',
+    '---',
+    'reset',
+    'other',
+  ],
+};
+const NOT_IN_TEMPLATES = ['complexity'];   // shown as the Complex trait instead
+
+function renderTemplate(tpl, f) {
+  const out = [], used = new Set(NOT_IN_TEMPLATES);
+  const asList = v => v == null ? [] : Array.isArray(v) ? v : [v];
+  const lead = e => e.label ? `<b>${e.label}</b> ${e.html}` : e.html;
+  const extras = e => (e.extra || []).forEach(x => out.push(x.raw ? `<div class="raw">${x.raw}</div>` : `<p>${x.html}</p>`));
+  const entry = e => {
+    if (e.heading) out.push(`<h4>${e.heading}</h4>`);
+    else if (e.raw) out.push(`<div class="raw">${e.raw}</div>`);
+    else out.push(`<p>${lead(e)}</p>`);
+    extras(e);
+  };
+  const field = k => { used.add(k); asList(f[k]).forEach(entry); };
+  for (const item of tpl) {
+    if (item === '---') { if (out.length && out[out.length - 1] !== '<hr>') out.push('<hr>'); continue; }
+    if (typeof item === 'string') { field(item); continue; }
+    const keys = Array.isArray(item) ? item : item.line, sep = item.sep || ', ';
+    keys.forEach(k => used.add(k));
+    const entries = keys.map(k => asList(f[k])).filter(l => l.length);
+    if (!entries.length) continue;
+    out.push(`<p>${entries.map(l => l.map(lead).join(', ')).join(sep)}</p>`);
+    entries.flat().forEach(extras);
+  }
+  Object.keys(f).filter(k => !used.has(k)).forEach(field);
+  while (out[out.length - 1] === '<hr>') out.pop();
+  return out.join('');
 }
 
 const RARITY = ['uncommon', 'rare', 'unique'];
@@ -315,6 +479,9 @@ function parseEntry(c) {
   });
   let source = '';
   block = block.replace(/^\*\*Source\*\*(.*)$/m, (_, s) => { source = plain(inline(s)); return ''; });
+  const blocks = parseBlocks(block);
+  const fields = structure(kind, blocks);
+  const complex = kind === 'hazard' && (traits.some(t => /^complex$/i.test(t)) || /complex/i.test(fields.complexity?.html || '') || !!fields.routine);
 
   const lore = [...after.matchAll(/<aside>([\s\S]*?)<\/aside>/g)].map(m => {
     const tt = m[1].match(/<title[^>]*>(.*?)<\/title>/);
@@ -329,7 +496,8 @@ function parseEntry(c) {
     name: plain(inline(titleM[2])), level: titleM[1], traits, source,
     // a hazard's description is already the first paragraph of its block (and AoN's summary is truncated)
     summary: kind === 'hazard' ? '' : c.summary || '', rk, lore: lore.join(''),
-    body: kind === 'hazard' ? joinHazardDefenses(renderBody(block)) : renderBody(block),
+    kind, complex, template: kind === 'creature' ? 'creature' : complex ? 'complexHazard' : 'hazard', fields,
+    aonBody: kind === 'hazard' ? joinHazardDefenses(blocksHTML(blocks)) : blocksHTML(blocks),
   };
 }
 
@@ -351,9 +519,11 @@ function fallbackEntry(c, md, label) {
   }).replace(/<title level="1"[^>]*>.*?<\/title>/, '');
   let source = '';
   md = md.replace(/^\*\*Source\*\*(.*)$/m, (_, s) => { source = plain(inline(s)); return ''; });
-  const body = renderBody(md.replace(/<\/?(?:aside|document)\b[^>]*>/g, ''));
+  const blocks = parseBlocks(md.replace(/<\/?(?:aside|document)\b[^>]*>/g, ''));
+  const kind = label === 'Hazard' ? 'hazard' : 'creature';
+  const body = blocksHTML(blocks) || '<p><i>Stat block not found in AoN data.</i></p>';
   return { name: c.name, level: `${label} ${c.level ?? ''}`, traits, source, summary: '', rk: '', lore: '',
-    body: body || '<p><i>Stat block not found in AoN data.</i></p>' };
+    kind, complex: false, template: null, fields: structure(kind, blocks), aonBody: body };
 }
 
 function traitClass(t) {
@@ -371,7 +541,7 @@ function cardHTML(p) {
     <div class="traits">${traits.map(t => `<span class="${traitClass(t)}">${esc(t)}</span>`).join('')}</div>
     ${state.desc && p.summary ? `<p class="desc">${esc(p.summary)}</p>` : ''}
     ${state.desc && p.rk ? `<p class="rk">${p.rk}</p>` : ''}
-    ${p.body}
+    ${glyphs(state.order === 'aon' || !p.template ? p.aonBody : renderTemplate(TEMPLATES[p.template], p.fields))}
     ${state.lore ? p.lore : ''}
     ${state.source && p.source ? `<footer>${esc(p.source)}</footer>` : ''}
   </article>`;
@@ -428,6 +598,7 @@ function renderList() {
     const cls = c.error ? 'err' : c.loading || !c.name ? 'loading' : '';
     const nm = c.error ? `${id}: ${c.error}` : c.name || 'Loading…';
     return `<li class="${cls}"><span class="lvl-badge">${c.level ?? '…'}</span><span class="nm" title="${esc(nm)}">${esc(nm)}</span>
+      <button class="icon-btn" data-act="data" data-i="${i}" title="View parsed data (JSON)" aria-label="View parsed data">{}</button>
       <button class="icon-btn" data-act="up" data-i="${i}" title="Move up" aria-label="Move up">↑</button>
       <button class="icon-btn" data-act="down" data-i="${i}" title="Move down" aria-label="Move down">↓</button>
       <button class="icon-btn" data-act="rm" data-i="${i}" title="Remove" aria-label="Remove">✕</button></li>`;
@@ -501,11 +672,21 @@ $('#bulkAdd').addEventListener('click', async () => {
 $('#chosen').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const i = +b.dataset.i, ids = state.ids;
+  if (b.dataset.act === 'data') return showData(ids[i]);
   if (b.dataset.act === 'rm') ids.splice(i, 1);
   if (b.dataset.act === 'up' && i > 0) [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
   if (b.dataset.act === 'down' && i < ids.length - 1) [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
   save(); renderAll();
 });
+// Opens the structured data for one entry in a new tab, for writing templates.
+function showData(id) {
+  const c = cache.get(id); if (!c?.parsed) return;
+  const p = c.parsed;
+  const data = { id, name: p.name, level: c.level, kind: p.kind, complex: p.complex, template: p.template,
+    traits: p.traits, source: p.source, summary: p.summary, fields: p.fields };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  window.open(URL.createObjectURL(blob), '_blank');
+}
 $('#sortLvl').addEventListener('click', () => {
   const lv = id => +(cache.get(id)?.level ?? 99);
   state.ids.sort((a, b) => lv(a) - lv(b) || (cache.get(a)?.name || '').localeCompare(cache.get(b)?.name || '')); save(); renderAll();
