@@ -1,10 +1,10 @@
 # Stat block data and templates
 
-Every creature or hazard goes through three steps in `index.html`:
+Every creature or hazard goes through three steps:
 
-1. **Parse.** `parseBlocks` turns AoN's markdown into blocks: paragraphs, stat rows, lists and tables, and section breaks (`---`).
-2. **Sort.** `structure` puts every line into a named field. The result is plain JSON.
-3. **Print.** `renderTemplate` prints the fields in the order of a template from `TEMPLATES`.
+1. **Parse** (`public/parse.js`). `parseBlocks` turns AoN's markdown into blocks: paragraphs, stat rows, lists and tables, and section breaks (`---`).
+2. **Sort** (`public/parse.js`). `structure` puts every line into a named field. The result is plain JSON.
+3. **Print** (`public/templates.js`). `renderTemplate` prints the fields in the order of a template from `TEMPLATES`.
 
 The **Stat order** switch under Layout picks between **Template**, which uses these templates, and **AoN**, which prints the blocks exactly as Archives of Nethys lists them. To see the sorted data for any entry, click the `{}` button next to it in the Selected list. It opens the JSON in a new tab.
 
@@ -73,7 +73,7 @@ Labels are matched by name, so `Melee` and `Ranged` go to `strikes`, and any lab
 
 ## Templates
 
-`TEMPLATES` in `index.html` has one list per template. Each line of a list is one of:
+`TEMPLATES` at the top of `public/templates.js` has one list per template. Each line of a list is one of:
 
 | Line | Prints |
 |---|---|

@@ -1,3 +1,7 @@
 name = "pf2e-statblocks"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+
+# Files in public/ are served as-is; everything else (the /api routes) goes to worker.js.
+[assets]
+directory = "./public"

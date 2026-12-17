@@ -1,6 +1,6 @@
-// Cloudflare Worker version of statblocks.py: serves index.html and the
-// /api/search and /api/item routes, proxying Archives of Nethys.
-import INDEX_HTML from "./index.html";
+// Cloudflare Worker version of statblocks.py's /api routes, proxying Archives of Nethys.
+// The page itself (public/) is served by Cloudflare directly: see [assets] in wrangler.toml.
+// Only requests that don't match a file in public/ reach this code.
 
 const ES_URL = "https://elasticsearch.aonprd.com/aon/_search";
 const SEARCH_FIELDS = ["name", "level", "trait", "id", "url", "source", "rarity", "size", "category", "complexity"];
@@ -67,9 +67,6 @@ export default {
   async fetch(request) {
     const url = new URL(request.url);
     try {
-      if (url.pathname === "/" || url.pathname === "/index.html") {
-        return new Response(INDEX_HTML, { headers: headers("text/html; charset=utf-8") });
-      }
       if (url.pathname === "/api/search") {
         return json(await search(url.searchParams.get("q") || "", url.searchParams.get("kind") || "both"));
       }

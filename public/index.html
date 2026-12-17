@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PF2e Stat Blocks</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style id="pagecss">@page { size: letter portrait; margin: 0.4in; }</style>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <h1>PF2e Stat Blocks<small>Search Archives of Nethys, pick creatures and hazards, print.</small></h1>
+
+    <section>
+      <h3>Add creatures &amp; hazards</h3>
+      <div class="seg kind-seg" data-opt="kind" role="group" aria-label="Search in"><button data-v="creature">Creatures</button><button data-v="hazard">Hazards</button><button data-v="both">Both</button></div>
+      <input id="q" type="search" placeholder="Search by name, e.g. goblin or hidden pit" autocomplete="off">
+      <ul id="results" class="results"></ul>
+      <details style="margin-top:8px">
+        <summary class="hint" style="cursor:pointer">Add a list at once</summary>
+        <textarea id="bulk" placeholder="One name or AoN link per line&#10;Goblin Warrior&#10;https://2e.aonprd.com/Monsters.aspx?ID=4643&#10;https://2e.aonprd.com/Hazards.aspx?ID=1"></textarea>
+        <div class="row-btns" style="margin-top:6px"><button id="bulkAdd">Add all</button></div>
+      </details>
+      <div id="msg" class="msg"></div>
+    </section>
+
+    <section>
+      <h3>Selected <span id="count"></span></h3>
+      <ul id="chosen" class="chosen"></ul>
+      <div class="row-btns"><button id="sortLvl">Sort by level</button><button id="clear">Clear</button></div>
+    </section>
+
+    <section>
+      <h3>Layout</h3>
+      <div class="opts">
+        <span>Columns</span><div class="seg" data-opt="cols"><button data-v="1">1</button><button data-v="2">2</button><button data-v="3">3</button></div>
+        <span>Paper</span><div class="seg" data-opt="paper"><button data-v="letter">Letter</button><button data-v="a4">A4</button></div>
+        <span>Orientation</span><div class="seg" data-opt="orient"><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button></div>
+        <span>Stat order</span><div class="seg" data-opt="order"><button data-v="template" title="Order set by the templates in index.html (see SCHEMA.md)">Template</button><button data-v="aon" title="Exactly as Archives of Nethys lists it">AoN</button></div>
+        <span>Text size</span><div style="display:flex;gap:8px;align-items:center"><input id="fs" type="range" min="7" max="11" step="0.5" style="flex:1"><span id="fsv" class="hint"></span></div>
+      </div>
+      <div class="checks" style="margin-top:10px">
+        <label><input type="checkbox" data-opt="desc"> Description &amp; Recall Knowledge</label>
+        <label><input type="checkbox" data-opt="lore"> Lore sidebars</label>
+        <label><input type="checkbox" data-opt="source"> Source line</label>
+        <label><input type="checkbox" data-opt="ink"> Ink saver (no colored fills)</label>
+        <label><input type="checkbox" data-opt="split"> Let blocks split across columns (less white space)</label>
+      </div>
+    </section>
+
+    <div class="row-btns"><button class="primary" id="print">Print</button></div>
+    <p class="hint" style="margin:0">In the print dialog, turn off “Headers and footers” for a clean page. Data from <a href="https://2e.aonprd.com/Creatures.aspx" target="_blank" rel="noopener">2e.aonprd.com</a>.</p>
+  </aside>
+
+  <main class="preview">
+    <div id="empty" class="empty"><b>Nothing selected yet</b>Search on the left and click a result to add its stat block.</div>
+    <div id="sheet" class="sheet" hidden></div>
+  </main>
+</div>
+
+<script src="parse.js"></script>
+<script src="templates.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@ Runs a small local web app that searches Archives of Nethys (2e.aonprd.com)
 creatures and hazards and lays out their stat blocks for printing, several per page.
 
 AoN's search backend refuses browser requests from other sites, so this
-script proxies it from localhost. Standard library only.
+script proxies it from localhost and serves the page from public/. Standard library only.
 
     python statblocks.py            # opens http://127.0.0.1:8765
     python statblocks.py --port 9000 --no-browser
@@ -23,6 +23,12 @@ from pathlib import Path
 
 ES_URL = "https://elasticsearch.aonprd.com/aon/_search"
 HERE = Path(__file__).resolve().parent
+PUBLIC = HERE / "public"
+TYPES = {
+    ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+}
 SEARCH_FIELDS = ["name", "level", "trait", "id", "url", "source", "rarity", "size", "category", "complexity"]
 KINDS = {"creature": ["creature"], "hazard": ["hazard"], "both": ["creature", "hazard"]}
 ID_RE = re.compile(r"(creature|hazard)-\d+")
@@ -82,6 +88,16 @@ def item(cid: str):
     return hits[0]["_source"] if hits else None
 
 
+def public_file(url_path: str):
+    """The file in public/ that a URL path names, or None. Never anything outside public/."""
+    rel = urllib.parse.unquote(url_path).lstrip("/")
+    f = (PUBLIC / rel).resolve()
+    if f.is_dir():
+        f = f / "index.html"
+    root = PUBLIC.resolve()
+    return f if (f == root or root in f.parents) and f.is_file() else None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # quiet
         pass
@@ -103,9 +119,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(u.query)
         try:
-            if u.path in ("/", "/index.html"):
-                self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-            elif u.path == "/api/search":
+            if u.path == "/api/search":
                 self.json(search(qs.get("q", [""])[0], qs.get("kind", ["both"])[0]))
             elif u.path in ("/api/item", "/api/creature"):
                 cid = qs.get("id", [""])[0]
@@ -113,6 +127,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"error": "bad id"}, 400)
                 c = item(cid)
                 self.json(c if c else {"error": "not found"}, 200 if c else 404)
+            elif f := public_file(u.path):
+                self.send(200, f.read_bytes(), TYPES.get(f.suffix.lower(), "application/octet-stream"))
             else:
                 self.send(404, b"not found", "text/plain; charset=utf-8")
         except (urllib.error.URLError, TimeoutError) as e:
